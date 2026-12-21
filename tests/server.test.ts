@@ -111,7 +111,7 @@ test("Web search and FAQ sessions share the model, speech wake policy and restri
     assert.equal(response.status, 201);
     const { session } = JSON.parse(String(call.mock.calls.at(-1)?.arguments[1]?.body));
     assert.equal(session.model, "gpt-live-1.2");
-    assert.equal(session.audio.output.voice, "marin");
+    assert.equal(session.audio.output.voice, "harema");
     assert.deepEqual(session.wake_policy, { type: "speech", vad_threshold: 0.5 });
     assert.equal(session.idle_timeout_s, 15);
     assert.deepEqual(session.client.data_channel.allowed_client_events, [

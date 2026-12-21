@@ -17,7 +17,7 @@ These examples specify language only; obtain the facts from the configured backe
 export const liveSessionConfig = {
   model: "gpt-live-1.2",
   store: false,
-  audio: { output: { voice: "marin" } },
+  audio: { output: { voice: "harema" } },
   wake_policy: { type: "speech", vad_threshold: 0.5 },
   idle_timeout_s: 15,
   client: {
