@@ -10,6 +10,7 @@ export const viewport: Viewport = {
 };
 export async function generateMetadata(): Promise<Metadata> {
   const title = { template: `GPT‑Live VRM ・ %s`, default: "GPT‑Live VRM" };
+  const description = "Talk to a VRM avatar in real time with GPT‑Live‑1.2";
   const url = process.env.VERCEL_PROJECT_PRODUCTION_URL
     ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
     : "http://localhost:3000";
@@ -24,10 +25,10 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(url),
     alternates: { canonical: `/` },
     title: title,
-    description: "Natural voice experiences with GPT‑Live‑1 with VRM avatars",
+    description,
     openGraph: {
       title: title,
-      description: "Natural voice experiences with GPT‑Live‑1 with VRM avatars",
+      description,
       images: ["/ogp.png"],
     },
   };

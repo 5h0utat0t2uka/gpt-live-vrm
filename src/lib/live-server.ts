@@ -15,7 +15,7 @@ User: "図書館を利用できますか？" -> Japanese: "確認しますね。
 These examples specify language only; obtain the facts from the configured backend before answering.`;
 
 export const liveSessionConfig = {
-  model: "gpt-live-1",
+  model: "gpt-live-1.2",
   store: false,
   audio: { output: { voice: "marin" } },
   instructions: `${responseLanguagePolicy}

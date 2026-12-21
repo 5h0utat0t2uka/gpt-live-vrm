@@ -3,14 +3,14 @@
 ## 構成
 
 - Next.js / React のバージョンと Node.js / pnpm の要件は [package.json](../package.json) を参照。
-- 音声モデル `gpt-live-1`、声 `marin`。音声側・バックエンド側とも最初の明確な発言から言語を判断し、相づちを含めユーザーの質問と同じ言語で回答するよう指示する。日本語の初期指定は設けない。回答言語の明示指定を優先し、曖昧な相づち・固有名詞だけでは切り替えない。実際の言語選択はモデルの動作に依存するため、各言語の実音声で確認する。
-- Responses delegation: `gpt-6-luna`、`reasoning.effort: low`。知識が未選択なら `web_search`、選択ありなら読み取り専用の `read_selected_faq` を利用する（`tool_choice: auto`）。[FAQデモの構成・出典・確認手順](./knowledge-demo.md)。
-- `POST /api/session` がサーバーの API キーで `POST /v1/live/sessions` を呼び、SDP answer を返す。ブラウザからモデルやプロンプトを指定できない。
-- 音声はブラウザと OpenAI 間の WebRTC メディアトラックで送受信。DataChannel は字幕、検索結果、状態通知に利用する。
+- 音声モデル [`gpt-live-1.2`](https://developers.openai.com/api/docs/models/gpt-live-1.2)、声 `marin`。音声側・バックエンド側とも最初の明確な発言から言語を判断し、相づちを含めユーザーの質問と同じ言語で回答するよう指示する。日本語の初期指定は設けない。回答言語の明示指定を優先し、曖昧な相づち・固有名詞だけでは切り替えない。実際の言語選択はモデルの動作に依存するため、各言語の実音声で確認する。
+- 委譲先は `gpt-6-luna`。知識が未選択なら `web_search`（`reasoning.effort` は `medium`）、選択ありなら読み取り専用の `read_selected_faq`（`low`）を利用する。どちらも `tool_choice` は `auto`。[FAQ デモの構成・出典・確認手順](./knowledge-demo.md)。
+- `POST /api/session` がサーバーの API キーで `POST /v1/live/sessions` を呼び、SDP answer を返す。セッション作成時のモデル、プロンプト、ツールはサーバーが指定する。
+- ブラウザは音声のみを WebRTC で OpenAI と送受信し、カメラ映像や画面は共有しない。DataChannel は字幕、検索結果、状態通知、FAQ の関数呼び出しに利用する。
 - OpenAI SDK は使用せず、ブラウザ API とサーバーの fetch を使用。
 - 字幕は発話開始時刻順の1列で表示し、ユーザーを右の吹き出し、アシスタントを左に配置。同じ話者の連続した断片はまとめ、相づちと同時発話では双方の字幕を独立して更新する。区切りは表示用の推定で、厳密なターン境界ではない。
 - アバターはビューポート全体に表示。通話操作・字幕・検索の出典は右端のボタンから開く `popover="auto"` のパネルに配置し、初期状態では閉じる。ボタン、Esc、外側クリックで閉じられ、閉じても通話と口の開閉を継続する。通話状態は操作ボタンにも表示する。
-- VRM 表示: Three.js 0.186.0、`@pixiv/three-vrm` 3.5.5。クライアント側で遅延ロードする。
+- VRM は Three.js と `@pixiv/three-vrm` を使い、クライアント側で遅延ロードする。
 
 ## VRM と口の開閉
 
@@ -51,7 +51,7 @@
 - 実 API 検証では、委譲した Responses の完了イベントに `store: true` が含まれていた。委譲先と検索には、それぞれの API データ保持条件が適用される。機密情報の利用可否は社内ルールと API プロジェクトのデータ管理設定に従う。
 - 検索の出典は API の URL citation を表示し、http/https 以外や認証情報入り URL を拒否する。天気の検索では annotations が空で、出典 URL が返らないことを実測した。検索完了と URL の有無を区別する。
 
-## 検証記録（2026-09-26）
+## GPT-Live-1 での検証記録（2026-09-26）
 
 実 API のテストには合成音声を使用。人のマイク音声や社内情報は入力していない。
 
