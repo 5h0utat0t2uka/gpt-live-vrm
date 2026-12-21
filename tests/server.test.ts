@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { NextRequest } from "next/server.js";
 import { requireBasicAuth } from "../src/lib/auth.ts";
 import { createSession, liveSessionConfig, lookupKnowledge } from "../src/lib/live-server.ts";
 
@@ -60,16 +61,64 @@ test("direct API rejects unauthorized, cross-origin, non-JSON and oversized requ
   assert.equal(call.mock.callCount(), 0);
 });
 
-test("Web search and FAQ sessions both use GPT-Live-1.2 with Marin and GPT-6 Luna", async (t) => {
+test("both routes match the original loopback host even when NextRequest normalizes its URL", async (t) => {
+  const call = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ session: { id: "live_test" }, transport: { type: "webrtc", sdp: "answer" } }),
+  );
+  for (const [route, handle] of [
+    ["session", createSession],
+    ["knowledge", lookupKnowledge],
+  ] as const) {
+    function local(host: string, origin: string, address = host) {
+      return new NextRequest(`http://${address}/api/${route}`, {
+        method: "POST",
+        headers: { authorization: auth(), origin, host, "content-type": "application/json" },
+        body: JSON.stringify({ sdp: "v=0\r\n", knowledgeIds: ["ndl-services"] }),
+      });
+    }
+    for (const host of ["localhost:3000", "127.0.0.1:3000", "[::1]:3000", "127.0.0.1:80"]) {
+      const req = local(host, new URL(`http://${host}`).origin);
+      assert.equal((await handle(req)).status, route === "session" ? 201 : 200);
+    }
+    const count = call.mock.callCount();
+    for (const req of [
+      local("localhost:3000", "http://127.0.0.1:3000"),
+      local("127.0.0.1:3000", "http://localhost:3000"),
+      local("127.0.0.1:3000", "http://127.0.0.1:3001"),
+      local("127.0.0.1:3000", "https://127.0.0.1:3000"),
+      local("127.0.0.1:3000", "http://127.0.0.1:3000", "localhost:3001"),
+      local("other.example:3000", "http://other.example:3000", "localhost:3000"),
+      local("localhost:3000", "http://localhost:3000", "demo.example"),
+    ]) {
+      assert.equal((await handle(req)).status, 403);
+    }
+    assert.equal(call.mock.callCount(), count);
+  }
+});
+
+test("Web search and FAQ sessions share the model, speech wake policy and restricted data channel", async (t) => {
   const call = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ session: { id: "live_test" }, transport: { type: "webrtc", sdp: "answer" } }),
   );
   for (const knowledgeIds of [[], ["ndl-registration"]]) {
-    const response = await createSession(request({ sdp: "v=0\r\n", knowledgeIds }));
+    const response = await createSession(
+      request({
+        sdp: "v=0\r\n",
+        knowledgeIds,
+        session: { idle_timeout_s: 60, client: { data_channel: { allowed_client_events: "all" } } },
+      }),
+    );
     assert.equal(response.status, 201);
     const { session } = JSON.parse(String(call.mock.calls.at(-1)?.arguments[1]?.body));
     assert.equal(session.model, "gpt-live-1.2");
     assert.equal(session.audio.output.voice, "marin");
+    assert.deepEqual(session.wake_policy, { type: "speech", vad_threshold: 0.5 });
+    assert.equal(session.idle_timeout_s, 15);
+    assert.deepEqual(session.client.data_channel.allowed_client_events, [
+      "session.close",
+      "response.item.create",
+      "response.create",
+    ]);
     assert.equal(session.delegation.responses.model, "gpt-6-luna");
   }
 });

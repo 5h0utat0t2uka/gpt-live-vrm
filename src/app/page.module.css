@@ -43,6 +43,13 @@
       white-space: nowrap;
     }
   }
+
+  @media (width < 450px) {
+    inline-size: min(360px, calc(100vi - 24px));
+    button {
+      padding-inline: 0;
+    }
+  }
 }
 
 .panel {

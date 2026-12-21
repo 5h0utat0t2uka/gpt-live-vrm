@@ -50,6 +50,8 @@ export default function Home() {
   const session = useRef<VoiceSession | null>(null);
   const getOutputLevel = useCallback(() => session.current?.getOutputLevel() ?? 0, []);
   const active = ["connecting", "connected", "closing"].includes(state.phase);
+  const phaseLabel = state.standby ? "発話待ち" : phaseLabels[state.phase];
+  const callLabel = state.idleWarning ? "終了間近" : phaseLabel;
 
   useEffect(() => {
     const leave = () => session.current?.leave();
@@ -82,7 +84,9 @@ export default function Home() {
               d="M4 10v4m4-7v10m4-13v16m4-13v10m4-7v4"
             ></path>
           </svg>
-          <span className={styles.label}>{state.playbackBlocked ? "再生を確認" : phaseLabels[state.phase]}</span>
+          <span className={styles.label} aria-live="polite">
+            {state.playbackBlocked ? "再生を確認" : callLabel}
+          </span>
         </button>
         <button type="button" popoverTarget="transcript-panel">
           <svg width={24} height={24} viewBox="0 0 24 24" role="img" aria-label="subtitle">
@@ -147,9 +151,19 @@ export default function Home() {
           </button>
         </div>
         <div className={styles.status} role="status">
-          <strong data-phase={state.phase}>{phaseLabels[state.phase]}</strong>
-          <p>{state.message}</p>
+          <strong data-phase={state.phase}>{callLabel}</strong>
+          {state.idleWarning ? (
+            <p>
+              まもなく自動終了します。
+              {state.muted ? "ミュートを解除して話しかけてください。" : "続けるには話しかけてください。"}
+            </p>
+          ) : (
+            <p>{state.message}</p>
+          )}
         </div>
+        {state.phase === "connected" && (
+          <p className={styles.mode}>会話が60秒間途切れると自動終了します。発話待ちの間も料金がかかります。</p>
+        )}
         {/*<p className={styles.mode}>
           {knowledgeIds.length ? "選択したFAQから回答します（Web検索なし）。" : "Web検索を利用できます。"}
         </p>*/}

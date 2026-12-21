@@ -1,6 +1,9 @@
 import { AudioLevel } from "./audio-level.ts";
 import type { KnowledgeId } from "./knowledge-catalog.ts";
 
+const SILENCE_WARNING_MS = 45_000;
+const SILENCE_LIMIT_MS = 60_000;
+
 export type Caption = { id: string; text: string; start: number; end: number };
 
 // Keep each speaker's ongoing caption intact, including during overlapping speech.
@@ -16,6 +19,8 @@ export type VoiceState = {
   phase: "idle" | "connecting" | "connected" | "closing" | "ended" | "error";
   message: string;
   muted: boolean;
+  standby: boolean;
+  idleWarning: boolean;
   playbackBlocked: boolean;
   seconds: number;
   finalized: boolean;
@@ -33,6 +38,8 @@ export const initialVoiceState: VoiceState = {
   phase: "idle",
   message: "開始するとマイクの許可を求められます。",
   muted: false,
+  standby: false,
+  idleWarning: false,
   playbackBlocked: false,
   seconds: 0,
   finalized: false,
@@ -97,6 +104,9 @@ export class VoiceSession {
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
   private disconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private callTimer: ReturnType<typeof setTimeout> | undefined;
+  private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastActivity = 0;
+  private endedForSilence = false;
   private disposed = false;
   private requested = false;
   private ready = false;
@@ -136,10 +146,32 @@ export class VoiceSession {
       message,
       finalized,
       muted: false,
+      standby: false,
+      idleWarning: false,
       playbackBlocked: false,
       backend: "",
     });
     this.dispose();
+  }
+
+  private recordActivity() {
+    this.lastActivity = Date.now();
+    if (this.state.idleWarning) this.update({ idleWarning: false });
+  }
+
+  private checkSilence() {
+    if (this.disposed || this.closing) return;
+    // Audio can outlast its transcript. Sample playback independently of VRM rendering.
+    if (this.responses.size || this.toolBatches.size || this.getOutputLevel() > 0) this.recordActivity();
+    const elapsed = Date.now() - this.lastActivity;
+    if (elapsed >= SILENCE_LIMIT_MS) {
+      this.endedForSilence = true;
+      this.stop();
+      return;
+    }
+    if (elapsed >= SILENCE_WARNING_MS && !this.state.idleWarning) this.update({ idleWarning: true });
+    const next = this.state.idleWarning ? SILENCE_LIMIT_MS : SILENCE_WARNING_MS;
+    this.silenceTimer = setTimeout(() => this.checkSilence(), Math.min(250, next - elapsed));
   }
 
   private send(event: Record<string, unknown>) {
@@ -308,6 +340,7 @@ export class VoiceSession {
       });
     switch (event.type) {
       case "session.started":
+        if (this.ready) break;
         this.ready = true;
         clearTimeout(this.startupTimer);
         if (this.closing) {
@@ -316,24 +349,43 @@ export class VoiceSession {
         }
         this.update({
           phase: "connected",
+          standby: true,
           message: "接続中です。自由に話しかけてください。",
         });
+        this.recordActivity();
+        this.checkSilence();
         // Demo safeguard, not a server-enforced billing quota.
         this.callTimer = setTimeout(() => this.stop(), 10 * 60_000);
         break;
+      case "session.paused":
+        // Standby is part of the same silent interval, not a fresh minute.
+        if (this.ready && !this.closing) this.update({ standby: true });
+        break;
+      case "session.resumed":
+        if (this.ready && !this.closing) {
+          this.recordActivity();
+          this.update({ standby: false });
+        }
+        break;
       case "session.input_transcript.delta":
-        this.update({ user: appendCaption(this.state.user, event) });
+      case "session.output_transcript.delta": {
+        const speaker = event.type === "session.input_transcript.delta" ? "user" : "assistant";
+        if (this.ready && !this.closing && typeof event.delta === "string" && event.delta.trim()) {
+          this.recordActivity();
+          if (this.state.standby) this.update({ standby: false });
+        }
+        this.update({ [speaker]: appendCaption(this.state[speaker], event) });
         break;
-      case "session.output_transcript.delta":
-        this.update({ assistant: appendCaption(this.state.assistant, event) });
-        break;
+      }
       case "session.usage.updated":
       case "session.closed": {
         const usage = event.usage as { seconds?: unknown } | undefined;
         if (typeof usage?.seconds === "number") this.update({ seconds: usage.seconds });
         if (event.type === "session.closed")
           this.finish(
-            `会話を終了しました。${event.reason === "close_requested" ? "" : "サーバーから終了が通知されました。"}`,
+            this.endedForSilence
+              ? "60秒間会話がなかったため、自動で終了しました。"
+              : `会話を終了しました。${event.reason === "close_requested" ? "" : "サーバーから終了が通知されました。"}`,
             true,
           );
         break;
@@ -355,9 +407,11 @@ export class VoiceSession {
     const event = value as Record<string, unknown>;
     const response = event.response as { id?: string } | undefined;
     if (event.type === "response.web_search_call.completed") {
+      this.recordActivity();
       this.update({ searches: this.state.searches + 1 });
     }
     if (event.type === "response.created" && response?.id) {
+      this.recordActivity();
       this.responses.add(response.id);
       if (typeof delegationId === "string") {
         const current = this.toolBatches.get(delegationId);
@@ -373,6 +427,7 @@ export class VoiceSession {
         String(event.type),
       )
     ) {
+      this.recordActivity();
       if (response?.id) this.responses.delete(response.id);
       this.update({
         backend:
@@ -493,6 +548,7 @@ export class VoiceSession {
       }
     }
     this.toolBatches.delete(delegationId);
+    this.recordActivity();
     if (!this.send({ type: "response.create", event_id: crypto.randomUUID() }))
       this.finish("FAQの回答を再開できませんでした。接続を解放しましたが、終了確認は未完了です。");
   }
@@ -520,6 +576,8 @@ export class VoiceSession {
   stop() {
     if (this.disposed || this.closing) return;
     this.closing = true;
+    clearTimeout(this.silenceTimer);
+    clearTimeout(this.callTimer);
     this.toolAbort.abort();
     this.toolBatches.clear();
     this.audio.pause();
@@ -537,8 +595,12 @@ export class VoiceSession {
     }
     this.update({
       phase: "closing",
-      message: "マイクと再生を止め、終了確認を待っています。",
+      message: this.endedForSilence
+        ? "60秒間会話がなかったため、自動で終了しています。"
+        : "マイクと再生を止め、終了確認を待っています。",
       muted: true,
+      standby: false,
+      idleWarning: false,
       playbackBlocked: false,
     });
     if (this.ready) this.requestClose();
@@ -563,7 +625,7 @@ export class VoiceSession {
 
   leave() {
     if (this.disposed) return;
-    if (this.ready) this.send({ type: "session.close" });
+    if (this.ready && !this.closing) this.send({ type: "session.close" });
     this.finish("ページを離れたため切断しました。終了と最終利用時間は未確認です。");
   }
 
@@ -576,6 +638,7 @@ export class VoiceSession {
     clearTimeout(this.closeTimer);
     clearTimeout(this.disconnectTimer);
     clearTimeout(this.callTimer);
+    clearTimeout(this.silenceTimer);
     this.abort.abort();
     this.microphone?.getTracks().forEach((track) => {
       track.stop();
