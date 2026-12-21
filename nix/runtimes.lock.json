@@ -1,0 +1,44 @@
+{
+  "node": {
+    "version": "26.15.1",
+    "platforms": {
+      "aarch64-darwin": {
+        "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz",
+        "hash": "sha256-YXNrZRmtzDFCq6Wnz/4HY811D5a1iifqTJXxCdn+ZRU="
+      },
+      "x86_64-darwin": {
+        "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-x64.tar.gz",
+        "hash": "sha256-4Duu2evfdNmJh7/xM5hNNUZFis5Rf+ZmnG6ZX/DGGjI="
+      },
+      "aarch64-linux": {
+        "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.xz",
+        "hash": "sha256-R3QMR5yDnewXS//8zaggdUAhHE0zAxdZ+haEcvL6ZCA="
+      },
+      "x86_64-linux": {
+        "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz",
+        "hash": "sha256-OC5/iklsJC/PogY9I9eQTLWwYppssFniZUjwR1EeQa4="
+      }
+    }
+  },
+  "pnpm": {
+    "version": "12.26.0",
+    "platforms": {
+      "aarch64-darwin": {
+        "url": "https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-darwin-arm64.tar.gz",
+        "hash": "sha256-O3GooM8/G9uNZcLQa/VFdSAe5KYrfsVo6HSvXDECJ2A="
+      },
+      "x86_64-darwin": {
+        "url": "https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-darwin-x64.tar.gz",
+        "hash": "sha256-jSJOtmmjIWKKFnpNwNysvyXTrqRGtnaD+DQKp4WOiAU="
+      },
+      "aarch64-linux": {
+        "url": "https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-linux-arm64.tar.gz",
+        "hash": "sha256-Mhdn63k5w9CVd/7XfRwMGwgCtpAADzATguoLkpfgHC4="
+      },
+      "x86_64-linux": {
+        "url": "https://github.com/pnpm/pnpm/releases/download/v12.26.0/pnpm-linux-x64.tar.gz",
+        "hash": "sha256-GydBLJ2GdjtXIqblY8NPiU6d3PqPYT2HeKR2YztORAI="
+      }
+    }
+  }
+}

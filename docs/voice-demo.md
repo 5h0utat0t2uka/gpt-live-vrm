@@ -2,7 +2,7 @@
 
 ## 構成
 
-- Next.js / React のバージョンは [package.json](../package.json)、開発用の Node.js / pnpm は [nix/fixed-node.nix](../nix/fixed-node.nix) を参照。
+- Next.js / React のバージョンと Node.js / pnpm の要件は [package.json](../package.json) を参照。
 - 音声モデル [`gpt-live-1.2`](https://developers.openai.com/api/docs/models/gpt-live-1.2)、声 `marin`。音声側・バックエンド側とも最初の明確な発言から言語を判断し、相づちを含めユーザーの質問と同じ言語で回答するよう指示する。日本語の初期指定は設けない。回答言語の明示指定を優先し、曖昧な相づち・固有名詞だけでは切り替えない。実際の言語選択はモデルの動作に依存するため、各言語の実音声で確認する。
 - 委譲先は `gpt-6-luna`。知識が未選択なら `web_search`（`reasoning.effort` は `medium`）、選択ありなら読み取り専用の `read_selected_faq`（`low`）を利用する。どちらも `tool_choice` は `auto`。[FAQ デモの構成・出典・確認手順](./knowledge-demo.md)。
 - `POST /api/session` がサーバーの API キーで `POST /v1/live/sessions` を呼び、SDP answer を返す。セッション作成時のモデル、プロンプト、ツールはサーバーが指定する。
@@ -113,7 +113,7 @@ Chrome の実モデル描画と、模擬の受信 MediaStream による検証。
 
 ## Vercel に配置するとき
 
-- Node.js は `24.x` を使用。Vercel はパッチ番号を管理するため、ローカルの 24.21.0 と同一とは限らない。
+- Node.js は [package.json](../package.json) の `engines.node` に合わせる。Vercel が適用するパッチバージョンは、[開発環境](./README.md) の `devEngines.runtime.version` と異なる場合がある。
 - 公開先の環境に `OPENAI_API_KEY`, `BASIC_AUTH_USER`, `BASIC_AUTH_PASS` を Sensitive Environment Variables として設定する。
 - 本実装は分散レート制限のストレージを持たない。社内公開時は Vercel Firewall で `/api/session` の POST に対するレート制限を設定し、Basic 認証の総当たりも制限する。
 - 今回はローカル実装・検証までで、Vercel の設定変更やデプロイは実施していない。

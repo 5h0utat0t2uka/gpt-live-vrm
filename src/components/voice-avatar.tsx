@@ -56,7 +56,7 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
   const [status, setStatus] = useState("アバターを読み込んでいます。");
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly restarts a failed renderer/load on retry.
+  // Changing attempt restarts the renderer and model loader after a failed load.
   useEffect(() => {
     const element = host.current;
     if (!element) return;
