@@ -28,7 +28,10 @@
 
 ## 状態とリソース管理
 
-- `session.started` を受信するまで「会話中」にしない。HTTP で開始済みなので `session.start` は送信しない。
+- `session.started` の受信後は「発話待ち」と表示する。HTTP で開始済みなので `session.start` は送信しない。
+- 通常会話と FAQ の両方で `wake_policy.type` を `speech`、`vad_threshold` を 0.5、`idle_timeout_s` を 15 に設定する。最初の発話と待機からの復帰は `session.resumed` で検知する。入出力の字幕が15秒間途切れると `session.paused` で発話待ちに戻る。待機中も接続と課金は続く。
+- ブラウザは最初の発話待ちから無言時間を測る。復帰、入力・出力の字幕、再生音声の検出で計測をやり直す。回答生成や FAQ 取得の間は自動終了を保留し、処理後に改めて計測する。待機への移行や利用時間の通知では延長しない。
+- 無言時間が45秒になると「終了間近」と表示し、60秒で通常の終了手順を開始する。待機に入るまでの時間も60秒に含む。
 - 音声入力は AI の発話中も有効。独自の VAD や `response.cancel` を挟まず、GPT-Live の全二重会話と指定プロンプトで割り込みに対応。
 - ミュートはローカルの音声トラックを無効化し、無音を送信する。セッションと課金は継続する。
 - 終了ボタンは再生とマイク入力を止め、`session.close` を送信。`session.closed` の受信後にマイク・DataChannel・PeerConnection を解放する。
@@ -37,13 +40,15 @@
 - セッション作成 HTTP の途中で終了を押した場合は、接続情報を受け取り `session.started` 後に終了要求を送る。
 - ページ離脱時は終了要求とリソース解放を試みるが、終了イベントを待てないため確認済みとは扱わない。
 - ネットワーク切断やプロセス強制終了の際、API 側の終了時刻・最終利用時間を保証しない。自動再接続・課金対象 POST の自動再試行はしない。
-- デモはブラウザ側のタイマーで接続後10分に終了を開始する。これはサーバー側の強制時間制限・予算制限ではなく、バックグラウンドでのタイマー停止にも影響される。
+- 会話を続けていても接続後10分で終了を開始する。無言時と10分経過時の自動終了はどちらもブラウザのタイマーに依存するため、バックグラウンドでの停止や遅延があり得る。サーバー側で利用料金の上限を保証する仕組みはない。
 
 ## 認証・秘密情報・保存
 
 - `src/proxy.ts` の Basic 認証で画面、API、`/models/*` を保護。`_next/static` と `_next/image` は対象外。
 - 課金 API は Proxy と独立して認証を再検証。認証情報が未設定なら 503 で閉じる。
 - API は同一 Origin、JSON、64 KiB 以下の本文のみ許可。
+- Next.js がループバック IP を `localhost` に正規化した場合は、元の Host が `localhost`、`127.0.0.1`、`[::1]` のいずれかで、ポートが一致するときに限りそのホスト名を復元する。異なるホスト間の POST は拒否する。
+- WebRTC の `client.data_channel.allowed_client_events` は終了要求の `session.close` と FAQ 応答用の `response.item.create`、`response.create` に限定する。サーバーからの受信イベントは制限しない。
 - `OPENAI_API_KEY`、SDP、字幕、上流の生レスポンスをアプリのログへ記録しない。接続失敗時の HTTP ステータスと request ID のみ記録。
 - SOPS で渡した秘密情報はサーバー環境で使用。クライアントへ渡さない。
 - アプリには DB、録音、localStorage による会話保存を実装していない。字幕はページのメモリ内に保持し、新しい通話や再読み込みでクリアする。
@@ -108,6 +113,8 @@ Chrome の実モデル描画と、模擬の受信 MediaStream による検証。
 8. iOS の画面ロック・タブ復帰、Bluetooth の接続変更、スピーカーとイヤホンを確認する。
 9. VRM が中央のバストアップで瞬きし、アシスタントの発話中は口が開閉、無音や終了時には閉じることを確認する。自分だけが話しているときには口が動かないことも確認する。
 10. ドラッグによる上下左右の角度制限、矢印キーの操作、正面への復帰、画面回転と通話の再開を確認する。
+11. 発話後に黙って「発話待ち」に戻ること、終了予告後に話すと同じ接続で会話を再開できることを確認する。
+12. 最初から発話しない場合と、会話後にミュートした場合の両方で、無言約60秒で終了要求が送られ、終了確認後にマイクが解放されることを確認する。
 
 自動再生が止まる場合は「音声を再生」を使う。字幕の区切りやバックエンドの完了を、実際の音声再生完了とはみなさない。
 
@@ -121,6 +128,8 @@ Chrome の実モデル描画と、模擬の受信 MediaStream による検証。
 ## 公式資料
 
 - [GPT-Live WebRTC](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live)
+- [Create session](https://developers.openai.com/api/reference/resources/live/methods/create)
+- [Managing idle sessions](https://developers.openai.com/api/docs/guides/live-conversations#managing-idle-sessions)
 - [Delegation and tools](https://developers.openai.com/api/docs/guides/live-delegation)
 - [GPT-Live prompting](https://developers.openai.com/api/docs/guides/live-prompting)
 - [Session lifecycle and usage](https://developers.openai.com/api/docs/guides/live-conversations)

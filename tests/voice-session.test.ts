@@ -168,6 +168,107 @@ test("full-duplex input stays enabled during assistant speech; close waits for f
   assert.equal(state.phase, "ended");
 });
 
+test("a silent first connection warns at 45s, closes once at 60s and waits for final usage", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  await session.start();
+  const { channel } = Peer.current;
+  channel.emit({ type: "session.started" });
+  assert.equal(state.standby, true);
+  t.mock.timers.tick(44_999);
+  assert.equal(state.idleWarning, false);
+  channel.emit({ type: "session.usage.updated", usage: { seconds: 44 } });
+  t.mock.timers.tick(1);
+  assert.equal(state.idleWarning, true);
+  t.mock.timers.tick(14_999);
+  assert.deepEqual(channel.sent, []);
+  t.mock.timers.tick(1);
+  assert.equal(state.phase, "closing");
+  assert.equal(state.idleWarning, false);
+  assert.equal(microphone.track.enabled, false);
+  assert.equal(microphone.track.stopped, false);
+  assert.equal(state.finalized, false);
+  session.stop();
+  channel.emit({ type: "session.resumed" });
+  channel.emit({ type: "session.started" });
+  assert.deepEqual(channel.sent, [{ type: "session.close" }]);
+  channel.emit({ type: "session.closed", reason: "close_requested", usage: { seconds: 60 } });
+  assert.equal(state.finalized, true);
+  assert.equal(state.seconds, 60);
+  assert.match(state.message, /60秒/);
+  assert.equal(microphone.track.stopped, true);
+});
+
+test("waking and both speakers reset silence, while standby, muting and duplicate events do not", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  await session.start();
+  const { channel } = Peer.current;
+  channel.emit({ type: "session.started" });
+  t.mock.timers.tick(59_000);
+  channel.emit({ type: "session.resumed" });
+  assert.equal(state.standby, false);
+  assert.equal(state.idleWarning, false);
+  for (const speaker of ["input", "output"]) {
+    t.mock.timers.tick(59_000);
+    assert.equal(state.idleWarning, true);
+    channel.emit({
+      type: `session.${speaker}_transcript.delta`,
+      event_id: speaker,
+      delta: "はい",
+      start_ms: 0,
+      end_ms: 100,
+    });
+    assert.equal(state.idleWarning, false);
+  }
+  t.mock.timers.tick(15_000);
+  channel.emit({ type: "session.paused" });
+  assert.equal(state.standby, true);
+  assert.equal(microphone.track.enabled, true);
+  t.mock.timers.tick(30_000);
+  assert.equal(state.idleWarning, true);
+  session.toggleMute();
+  channel.emit({ type: "session.output_transcript.delta", event_id: "output", delta: "はい" });
+  channel.emit({ type: "session.input_transcript.delta", delta: " " });
+  t.mock.timers.tick(15_000);
+  assert.deepEqual(channel.sent, [{ type: "session.close" }]);
+});
+
+test("pending responses and audible playback postpone idle close even without transcript events", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  await session.start();
+  const { channel } = Peer.current;
+  channel.emit({ type: "session.started" });
+  backend({ type: "response.created", response: { id: "search" } });
+  backend({ type: "response.web_search_call.searching" });
+  t.mock.timers.tick(70_000);
+  assert.equal(state.phase, "connected");
+  assert.equal(state.idleWarning, false);
+  backend({ type: "response.completed", response: { id: "search" } });
+  let level = 0.5;
+  t.mock.method(session, "getOutputLevel", () => level);
+  t.mock.timers.tick(65_000);
+  assert.equal(state.idleWarning, false);
+  assert.deepEqual(channel.sent, []);
+  level = 0;
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(channel.sent, [{ type: "session.close" }]);
+});
+
+test("activity never extends the 10-minute limit and leaving during close sends no second request", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  await session.start();
+  const { channel } = Peer.current;
+  channel.emit({ type: "session.started" });
+  for (let i = 0; i < 20; i++) {
+    t.mock.timers.tick(30_000);
+    channel.emit({ type: "session.resumed" });
+  }
+  assert.equal(state.phase, "closing");
+  session.leave();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(channel.sent, [{ type: "session.close" }]);
+  assert.equal(state.finalized, false);
+});
+
 test("ending before microphone permission resolves releases late tracks without connecting", async () => {
   let allow: (value: Stream) => void = () => {};
   Object.defineProperty(globalThis, "navigator", {
@@ -430,6 +531,29 @@ test("FAQ lookup failure returns an explicit error to the backend without fallin
   assert.doesNotMatch(output, /upstream secret/);
   assert.equal(state.knowledgeLookups, 0);
   assert.equal(state.searches, 0);
+});
+
+test("idle time restarts after pending FAQ results are sent, even after response.completed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  await startKnowledge();
+  const { channel } = Peer.current;
+  const lookup = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, "fetch", () => lookup.promise);
+  functionCall();
+  backend({ type: "response.completed", response: { id: "response_1" } });
+  t.mock.timers.tick(60_000);
+  assert.equal(state.idleWarning, false);
+  assert.equal(state.phase, "connected");
+  lookup.resolve(Response.json(faqResult));
+  await tick();
+  assert.deepEqual(
+    channel.sent.map((event) => event.type),
+    ["response.item.create", "response.create"],
+  );
+  t.mock.timers.tick(59_999);
+  assert.equal(state.phase, "connected");
+  t.mock.timers.tick(1);
+  assert.deepEqual(channel.sent.at(-1), { type: "session.close" });
 });
 
 test("ending a call aborts a pending FAQ lookup and never resumes a closed conversation", async (t) => {
