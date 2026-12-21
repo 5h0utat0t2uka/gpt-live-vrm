@@ -25,7 +25,7 @@ function Captions({ captions }: { captions: ReturnType<typeof mergeCaptions> }) 
   return (
     <section className={styles.transcript} aria-label="会話の履歴">
       {captions.length ? (
-        // biome-ignore lint/a11y/noRedundantRoles: Safari needs an explicit list role when list-style is none.
+        // Safari needs an explicit list role when list-style is none.
         <ol className={styles.messages} role="list">
           {captions.map((caption) => (
             <li key={caption.id} className={caption.speaker === "user" ? styles.userMessage : styles.assistantMessage}>
@@ -188,7 +188,7 @@ export default function Home() {
           </div>
         )}
       </section>
-      {/* biome-ignore lint/a11y/useMediaCaption: Live captions are rendered in the transcript panel. Audio stays mounted while panels are hidden. */}
+      {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- Live WebRTC captions are rendered in the transcript panel. */}
       <audio ref={audio} autoPlay playsInline aria-label="アシスタントの音声" />
       <section id="transcript-panel" popover="auto" className={styles.panel} aria-labelledby="transcript-heading">
         <div className={styles.heading}>

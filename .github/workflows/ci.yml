@@ -35,6 +35,23 @@ jobs:
           scan-args: |-
             --lockfile=pnpm-lock.yaml
 
+  oxc:
+    name: Oxlint and Oxfmt
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lint and check formatting
+        run: nix flake check
+
   test:
     name: Test
     runs-on: ubuntu-24.04
@@ -50,9 +67,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # nix/fixed-node.nix のバージョンと合わせる
-          node-version: "24.22.1"
+          node-version-file: package.json
           cache: "pnpm"
+
+      - name: Verify runtime versions
+        run: |
+          test "$(node -p 'process.versions.node')" = "$(jq -r .devEngines.runtime.version package.json)"
+          test "$(pnpm --version)" = "$(jq -r .devEngines.packageManager.version package.json)"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -62,19 +83,6 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
-
-      - name: Check lint script
-        id: lint-script
-        run: |
-          if pnpm pkg get scripts.lint | grep -qv '^{}$'; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Lint
-        if: steps.lint-script.outputs.exists == 'true'
-        run: pnpm lint
 
       - name: Build
         run: pnpm build

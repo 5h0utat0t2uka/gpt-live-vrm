@@ -1,0 +1,46 @@
+name: Nix runtime
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - "scripts/update-runtimes.sh"
+      - ".github/workflows/nix-runtime.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  nix-runtime:
+    name: Nix runtime
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify runtimes.lock.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          nix run .#update-runtimes
+          git diff --exit-code nix/runtimes.lock.json
+
+      - name: Install dependencies
+        run: nix develop .#ci -c pnpm install --frozen-lockfile
+
+      - name: Build
+        run: nix develop .#ci -c pnpm build
