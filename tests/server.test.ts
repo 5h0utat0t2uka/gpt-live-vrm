@@ -60,6 +60,20 @@ test("direct API rejects unauthorized, cross-origin, non-JSON and oversized requ
   assert.equal(call.mock.callCount(), 0);
 });
 
+test("Web search and FAQ sessions both use GPT-Live-1.2 with Marin and GPT-6 Luna", async (t) => {
+  const call = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ session: { id: "live_test" }, transport: { type: "webrtc", sdp: "answer" } }),
+  );
+  for (const knowledgeIds of [[], ["ndl-registration"]]) {
+    const response = await createSession(request({ sdp: "v=0\r\n", knowledgeIds }));
+    assert.equal(response.status, 201);
+    const { session } = JSON.parse(String(call.mock.calls.at(-1)?.arguments[1]?.body));
+    assert.equal(session.model, "gpt-live-1.2");
+    assert.equal(session.audio.output.voice, "marin");
+    assert.equal(session.delegation.responses.model, "gpt-6-luna");
+  }
+});
+
 test("browser cannot override model, prompt or tools; API returns only connection data", async (t) => {
   const call = t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     assert.equal(_url, "https://api.openai.com/v1/live/sessions");

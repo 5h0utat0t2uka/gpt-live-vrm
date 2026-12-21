@@ -6,12 +6,8 @@ export default function Privacy() {
     <main className={styles.main}>
       <p>
         このアプリは
-        <a
-          href="https://openai.com/ja-JP/index/introducing-gpt-live-1-in-the-api/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          GPT-Live-1 API
+        <a href="https://openai.com/ja-JP/index/introducing-gpt-live-1-2/" target="_blank" rel="noopener noreferrer">
+          GPT-Live-1.2 API
         </a>
         を利用した音声チャットのデモです。
         <br />
