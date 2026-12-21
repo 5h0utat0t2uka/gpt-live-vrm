@@ -15,10 +15,16 @@ export function mergeCaptions(user: Caption[], assistant: Caption[]) {
 }
 
 export type Source = { url: string; title: string };
+type CameraState =
+  | { status: "unavailable" | "starting" | "stopping" }
+  | { status: "off"; error?: string }
+  | { status: "on"; stream: MediaStream };
+
 export type VoiceState = {
   phase: "idle" | "connecting" | "connected" | "closing" | "ended" | "error";
   message: string;
   muted: boolean;
+  camera: CameraState;
   standby: boolean;
   idleWarning: boolean;
   playbackBlocked: boolean;
@@ -38,6 +44,7 @@ export const initialVoiceState: VoiceState = {
   phase: "idle",
   message: "開始するとマイクの許可を求められます。",
   muted: false,
+  camera: { status: "off" },
   standby: false,
   idleWarning: false,
   playbackBlocked: false,
@@ -99,6 +106,8 @@ export class VoiceSession {
   private peer: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
   private microphone: MediaStream | null = null;
+  private video: RTCRtpTransceiver | null = null;
+  private cameraTrack: MediaStreamTrack | null = null;
   private abort = new AbortController();
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
   private closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -146,6 +155,7 @@ export class VoiceSession {
       message,
       finalized,
       muted: false,
+      camera: { status: "off" },
       standby: false,
       idleWarning: false,
       playbackBlocked: false,
@@ -221,7 +231,7 @@ export class VoiceSession {
         });
       }
       peer.addEventListener("track", ({ track }) => {
-        if (this.disposed || this.closing) return;
+        if (this.disposed || this.closing || track.kind !== "audio") return;
         const stream = new MediaStream([track]);
         this.audio.srcObject = stream;
         this.audioLevel.attach(stream);
@@ -240,6 +250,11 @@ export class VoiceSession {
         } else if (peer.connectionState === "connected" && this.ready && !this.closing)
           this.update({ message: "接続中です。自由に話しかけてください。" });
       });
+      // GPT-Live negotiates H.264 in the initial offer. Do not open the camera yet.
+      const codecs = globalThis.RTCRtpSender?.getCapabilities?.("video")?.codecs;
+      if (codecs?.some((codec) => codec.mimeType.toLowerCase() === "video/h264")) {
+        this.video = peer.addTransceiver("video", { direction: "sendonly" });
+      }
       const channel = peer.createDataChannel("oai-events");
       this.channel = channel;
       channel.addEventListener("message", ({ data }) => this.handleMessage(data));
@@ -349,6 +364,7 @@ export class VoiceSession {
         }
         this.update({
           phase: "connected",
+          camera: { status: this.video?.currentDirection === "sendonly" ? "off" : "unavailable" },
           standby: true,
           message: "接続中です。自由に話しかけてください。",
         });
@@ -562,6 +578,58 @@ export class VoiceSession {
     this.update({ muted });
   }
 
+  async setCameraEnabled(enabled: boolean) {
+    if (!this.ready || this.closing || this.disposed || !this.video) return;
+    if (!enabled) return this.stopCamera();
+    if (this.state.camera.status !== "off") return;
+
+    this.update({ camera: { status: "starting" } });
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "user" } });
+      const [track] = stream.getVideoTracks();
+      if (this.closing || this.disposed) {
+        track?.stop();
+        return;
+      }
+      if (!track) throw new Error("Missing camera track");
+      // Own the track before awaiting attachment so ending the call releases it immediately.
+      this.cameraTrack = track;
+      await this.video.sender.replaceTrack(track);
+      if (this.closing || this.disposed) return;
+      const ended = () => {
+        if (this.cameraTrack === track) void this.stopCamera("カメラの接続が切れました。");
+      };
+      if (track.readyState === "ended") return ended();
+      track.addEventListener("ended", ended, { once: true });
+      this.update({ camera: { status: "on", stream } });
+    } catch (error) {
+      if (this.closing || this.disposed) return;
+      this.cameraTrack?.stop();
+      this.cameraTrack = null;
+      const message =
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "カメラの使用が許可されていません。ブラウザのサイト設定を確認してください。"
+          : error instanceof DOMException && error.name === "NotFoundError"
+            ? "使用できるカメラが見つかりません。"
+            : "カメラの映像を共有できませんでした。音声で会話を続けられます。";
+      this.update({ camera: { status: "off", error: message } });
+    }
+  }
+
+  private async stopCamera(error?: string) {
+    if (!this.cameraTrack) return;
+    this.cameraTrack.stop();
+    this.cameraTrack = null;
+    if (!this.closing && !this.disposed) this.update({ camera: { status: "stopping" } });
+    try {
+      await this.video?.sender.replaceTrack(null);
+    } catch {
+      // Capture is already stopped even if the peer closed during detachment.
+      error = "カメラを停止しました。映像トラックの切り離しは確認できませんでした。";
+    }
+    if (!this.closing && !this.disposed) this.update({ camera: { status: "off", error } });
+  }
+
   async resumePlayback() {
     if (this.disposed || this.closing) return;
     this.audioLevel.resume();
@@ -576,6 +644,7 @@ export class VoiceSession {
   stop() {
     if (this.disposed || this.closing) return;
     this.closing = true;
+    void this.stopCamera();
     clearTimeout(this.silenceTimer);
     clearTimeout(this.callTimer);
     this.toolAbort.abort();
@@ -599,6 +668,7 @@ export class VoiceSession {
         ? "60秒間会話がなかったため、自動で終了しています。"
         : "マイクと再生を止め、終了確認を待っています。",
       muted: true,
+      camera: { status: "off" },
       standby: false,
       idleWarning: false,
       playbackBlocked: false,
@@ -632,6 +702,7 @@ export class VoiceSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    void this.stopCamera();
     this.toolAbort.abort();
     this.toolBatches.clear();
     clearTimeout(this.startupTimer);

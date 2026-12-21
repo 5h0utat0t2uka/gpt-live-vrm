@@ -12,17 +12,24 @@ import {
 class Track extends EventTarget {
   enabled = true;
   stopped = false;
+  get readyState() {
+    return this.stopped ? "ended" : "live";
+  }
   stop() {
     this.stopped = true;
   }
 }
 class Stream {
   track = new Track();
+  video = false;
   getTracks() {
     return [this.track];
   }
   getAudioTracks() {
-    return this.getTracks();
+    return this.video ? [] : this.getTracks();
+  }
+  getVideoTracks() {
+    return this.video ? this.getTracks() : [];
   }
 }
 class Channel extends EventTarget {
@@ -46,15 +53,32 @@ class Peer extends EventTarget {
   iceGatheringState = "complete";
   localDescription = { sdp: "v=0\r\n" };
   closed = false;
+  offers = 0;
+  replacements: (Track | null)[] = [];
+  video = {
+    currentDirection: "sendonly",
+    sender: {
+      replaceTrack: async (track: Track | null) => {
+        this.replacements.push(track);
+      },
+    },
+  };
   constructor() {
     super();
     Peer.current = this;
   }
   addTrack() {}
+  addTransceiver(kind: string, options: RTCRtpTransceiverInit) {
+    assert.equal(this.offers, 0);
+    assert.equal(kind, "video");
+    assert.deepEqual(options, { direction: "sendonly" });
+    return this.video;
+  }
   createDataChannel() {
     return this.channel;
   }
   async createOffer() {
+    this.offers++;
     return { type: "offer", sdp: "v=0\r\n" };
   }
   async setLocalDescription() {}
@@ -65,6 +89,7 @@ class Peer extends EventTarget {
 }
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 let microphone: Stream;
+let cameras: Stream[];
 let audio: {
   srcObject: unknown;
   paused: boolean;
@@ -83,6 +108,7 @@ function define(name: string, value: unknown) {
 }
 beforeEach(() => {
   microphone = new Stream();
+  cameras = [];
   audio = {
     srcObject: null,
     paused: true,
@@ -94,8 +120,18 @@ beforeEach(() => {
     },
   };
   define("navigator", {
-    mediaDevices: { getUserMedia: async () => microphone },
+    mediaDevices: {
+      getUserMedia: async ({ audio, video }: MediaStreamConstraints) => {
+        if (!video) return microphone;
+        assert.equal(audio, false);
+        const camera = new Stream();
+        camera.video = true;
+        cameras.push(camera);
+        return camera;
+      },
+    },
   });
+  define("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264" }] }) });
   define("isSecureContext", true);
   define("RTCPeerConnection", Peer);
   define("MediaStream", Stream);
@@ -168,6 +204,132 @@ test("full-duplex input stays enabled during assistant speech; close waits for f
   assert.equal(state.phase, "ended");
 });
 
+test("camera sharing is opt-in and reuses the session, offer and audio track across toggles", async (t) => {
+  const post = t.mock.method(globalThis, "fetch");
+  await session.start();
+  const peer = Peer.current;
+  await session.setCameraEnabled(true);
+  peer.channel.emit({ type: "session.started" });
+  assert.equal(cameras.length, 0);
+  assert.equal(state.camera.status, "off");
+  session.toggleMute();
+  await session.setCameraEnabled(true);
+  assert.deepEqual(state.camera, { status: "on", stream: cameras[0] });
+  assert.equal(microphone.track.enabled, false);
+  session.toggleMute();
+  await session.setCameraEnabled(false);
+  assert.equal(cameras[0].track.stopped, true);
+  assert.equal(state.camera.status, "off");
+  await session.setCameraEnabled(true);
+  assert.equal(cameras.length, 2);
+  assert.equal(cameras[1].track.stopped, false);
+  assert.deepEqual(peer.replacements, [cameras[0].track, null, cameras[1].track]);
+  assert.equal(peer.offers, 1);
+  assert.equal(post.mock.callCount(), 1);
+  assert.deepEqual(peer.channel.sent, []);
+  assert.equal(microphone.track.enabled, true);
+  assert.equal(microphone.track.stopped, false);
+  session.stop();
+  assert.equal(cameras[1].track.stopped, true);
+  assert.equal(state.camera.status, "off");
+  assert.equal(state.phase, "closing");
+  assert.deepEqual(peer.channel.sent, [{ type: "session.close" }]);
+});
+
+test("voice continues without requesting the camera if H.264 or a video sender is unavailable", async (t) => {
+  t.mock.method(RTCRtpSender, "getCapabilities", () => ({ codecs: [{ mimeType: "video/VP8" }] }));
+  const add = t.mock.method(Peer.prototype, "addTransceiver");
+  await session.start();
+  Peer.current.channel.emit({ type: "session.started" });
+  await session.setCameraEnabled(true);
+  assert.equal(add.mock.callCount(), 0);
+  assert.equal(cameras.length, 0);
+  assert.equal(state.camera.status, "unavailable");
+  assert.equal(state.phase, "connected");
+});
+
+test("a rejected video direction keeps the call audio-only", async () => {
+  await session.start();
+  Peer.current.video.currentDirection = "inactive";
+  Peer.current.channel.emit({ type: "session.started" });
+  await session.setCameraEnabled(true);
+  assert.equal(state.camera.status, "unavailable");
+  assert.equal(state.phase, "connected");
+  assert.equal(cameras.length, 0);
+});
+
+test("camera denial, failed attachment and device removal allow a retry without ending audio", async (t) => {
+  await session.start();
+  const { channel, video } = Peer.current;
+  channel.emit({ type: "session.started" });
+  t.mock.method(
+    navigator.mediaDevices,
+    "getUserMedia",
+    async () => {
+      throw new DOMException("denied", "NotAllowedError");
+    },
+    { times: 1 },
+  );
+  await session.setCameraEnabled(true);
+  assert.ok(state.camera.status === "off" && state.camera.error?.includes("許可"));
+  t.mock.method(
+    video.sender,
+    "replaceTrack",
+    async () => {
+      throw new Error("attachment failed");
+    },
+    { times: 1 },
+  );
+  await session.setCameraEnabled(true);
+  assert.equal(cameras[0].track.stopped, true);
+  assert.equal(state.camera.status, "off");
+  await session.setCameraEnabled(true);
+  cameras[1].track.dispatchEvent(new Event("ended"));
+  await tick();
+  assert.equal(state.camera.status, "off");
+  assert.equal(cameras[1].track.stopped, true);
+  assert.deepEqual(Peer.current.replacements, [cameras[1].track, null]);
+  assert.equal(state.phase, "connected");
+  assert.equal(microphone.track.stopped, false);
+  assert.deepEqual(channel.sent, []);
+});
+
+test("a pending camera prompt cannot start sharing after the call ends", async (t) => {
+  await session.start();
+  const peer = Peer.current;
+  peer.channel.emit({ type: "session.started" });
+  const permission = Promise.withResolvers<Stream>();
+  const ask = t.mock.method(navigator.mediaDevices, "getUserMedia", () => permission.promise);
+  const starting = session.setCameraEnabled(true);
+  await session.setCameraEnabled(true);
+  assert.equal(ask.mock.callCount(), 1);
+  session.stop();
+  const late = new Stream();
+  late.video = true;
+  permission.resolve(late);
+  await starting;
+  assert.equal(late.track.stopped, true);
+  assert.deepEqual(peer.replacements, []);
+  assert.equal(state.camera.status, "off");
+  assert.equal(state.phase, "closing");
+});
+
+test("losing the connection releases the camera even while replaceTrack is pending", async (t) => {
+  await session.start();
+  const peer = Peer.current;
+  peer.channel.emit({ type: "session.started" });
+  const attach = Promise.withResolvers<void>();
+  t.mock.method(peer.video.sender, "replaceTrack", () => attach.promise, { times: 1 });
+  const starting = session.setCameraEnabled(true);
+  await tick();
+  peer.channel.close();
+  assert.equal(cameras[0].track.stopped, true);
+  attach.resolve();
+  await starting;
+  assert.equal(state.camera.status, "off");
+  assert.equal(state.phase, "error");
+});
+
 test("a silent first connection warns at 45s, closes once at 60s and waits for final usage", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   await session.start();
@@ -179,10 +341,15 @@ test("a silent first connection warns at 45s, closes once at 60s and waits for f
   channel.emit({ type: "session.usage.updated", usage: { seconds: 44 } });
   t.mock.timers.tick(1);
   assert.equal(state.idleWarning, true);
+  await session.setCameraEnabled(true);
+  assert.equal(state.standby, true);
+  assert.equal(state.idleWarning, true);
   t.mock.timers.tick(14_999);
   assert.deepEqual(channel.sent, []);
   t.mock.timers.tick(1);
   assert.equal(state.phase, "closing");
+  assert.equal(cameras[0].track.stopped, true);
+  assert.equal(state.camera.status, "off");
   assert.equal(state.idleWarning, false);
   assert.equal(microphone.track.enabled, false);
   assert.equal(microphone.track.stopped, false);

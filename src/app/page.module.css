@@ -4,6 +4,52 @@
   line-height: 1.7;
 }
 
+.preview {
+  position: absolute;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  inset-block-end: max(24px, env(safe-area-inset-bottom));
+  inline-size: clamp(112px, 17vi, 216px);
+  overflow: hidden;
+  border: 1px solid #ffffff80;
+  border-radius: 16px;
+  background: #171717;
+  box-shadow: 0 4px 16px #0003;
+  video {
+    display: block;
+    inline-size: 100%;
+    max-block-size: min(30dvh, 256px);
+    object-fit: contain;
+  }
+  button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    inline-size: 100%;
+    min-block-size: 44px;
+    border: none;
+    background: transparent;
+    color: white;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8rem;
+    &::before {
+      content: "";
+      inline-size: 8px;
+      block-size: 8px;
+      border-radius: 50%;
+      background: #ff5959;
+    }
+    &:focus-visible {
+      outline: 2px solid white;
+      outline-offset: -4px;
+    }
+  }
+  @media (width < 760px) {
+    inset-block-end: calc(var(--nav-height) + 40px);
+  }
+}
+
 .nav {
   position: absolute;
   inline-size: max-content;
@@ -71,6 +117,9 @@
 
   overflow: auto;
   overscroll-behavior: contain;
+  &[id="controls-panel"] {
+    max-block-size: calc(100dvh - var(--nav-height) - 64px - env(safe-area-inset-top));
+  }
   > .heading {
     display: flex;
     align-items: center;
@@ -128,6 +177,7 @@
     > button {
       font: inherit;
       font-size: 0.8rem;
+      min-block-size: 44px;
       padding: 8px 12px;
       border: 1px solid black;
       border-radius: 8px;
@@ -143,6 +193,12 @@
           background: black;
           color: white;
         }
+      }
+    }
+    @media (width < 450px) {
+      gap: 8px;
+      > button {
+        padding-inline: 6px;
       }
     }
   }
