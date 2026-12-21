@@ -21,6 +21,14 @@ const phaseLabels = {
   error: "エラー",
 };
 
+const cameraLabels = {
+  unavailable: "カメラON",
+  starting: "起動中…",
+  on: "カメラOFF",
+  stopping: "停止中…",
+  off: "カメラON",
+};
+
 function Captions({ captions }: { captions: ReturnType<typeof mergeCaptions> }) {
   return (
     <section className={styles.transcript} aria-label="会話の履歴">
@@ -47,11 +55,25 @@ export default function Home() {
   const [state, setState] = useState(initialVoiceState);
   const [knowledgeIds, setKnowledgeIds] = useState<KnowledgeId[]>([]);
   const audio = useRef<HTMLAudioElement>(null);
+  const preview = useRef<HTMLVideoElement>(null);
+  const controls = useRef<HTMLElement>(null);
   const session = useRef<VoiceSession | null>(null);
-  const getOutputLevel = useCallback(() => session.current?.getOutputLevel() ?? 0, []);
+  const cameraStream = state.camera.status === "on" ? state.camera.stream : null;
+  const getAvatarInput = useCallback(() => session.current?.getAvatarInput(), []);
   const active = ["connecting", "connected", "closing"].includes(state.phase);
   const phaseLabel = state.standby ? "発話待ち" : phaseLabels[state.phase];
   const callLabel = state.idleWarning ? "終了間近" : phaseLabel;
+
+  useEffect(() => {
+    const video = preview.current;
+    if (!video || !cameraStream) return;
+    video.srcObject = cameraStream;
+    // Reveal the preview on narrow screens where the controls would cover it.
+    controls.current?.hidePopover();
+    return () => {
+      video.srcObject = null;
+    };
+  }, [cameraStream]);
 
   useEffect(() => {
     const leave = () => session.current?.leave();
@@ -70,9 +92,21 @@ export default function Home() {
     void connection.start();
   }
 
+  function stopCamera() {
+    void session.current?.setCameraEnabled(false);
+  }
+
   return (
     <main className={styles.main}>
-      <VoiceAvatar getLevel={getOutputLevel} />
+      <VoiceAvatar getInput={getAvatarInput} />
+      {cameraStream && (
+        <div className={styles.preview}>
+          <video ref={preview} autoPlay muted playsInline disablePictureInPicture aria-label="共有中のカメラ映像" />
+          <button type="button" onClick={stopCamera}>
+            共有を停止
+          </button>
+        </div>
+      )}
       <nav className={styles.nav} aria-label="会話パネル">
         <button type="button" popoverTarget="controls-panel">
           <svg width={24} height={24} viewBox="0 0 24 24" role="img" aria-label="chat">
@@ -130,7 +164,13 @@ export default function Home() {
         </button>
       </nav>
 
-      <section id="controls-panel" popover="auto" className={styles.panel} aria-labelledby="controls-heading">
+      <section
+        ref={controls}
+        id="controls-panel"
+        popover="auto"
+        className={styles.panel}
+        aria-labelledby="controls-heading"
+      >
         <div className={styles.heading}>
           <h2 id="controls-heading">チャット操作</h2>
           <button
@@ -162,7 +202,22 @@ export default function Home() {
           )}
         </div>
         {state.phase === "connected" && (
-          <p className={styles.mode}>会話が60秒間途切れると自動終了します。発話待ちの間も料金がかかります。</p>
+          <p className={styles.mode}>
+            会話が60秒間途切れると自動終了します。発話待ちの間も料金がかかります。
+            <br />
+            <span id="camera-info" role="status">
+              {state.camera.status === "unavailable"
+                ? "この接続ではカメラを利用できません。"
+                : cameraStream
+                  ? "映像をOpenAIに送信中です。ミュート中も共有は続きます。"
+                  : "カメラONで映像をOpenAIに送信します。映像の共有には追加料金がかかります。"}
+            </span>
+          </p>
+        )}
+        {state.camera.status === "off" && state.camera.error && (
+          <p className={styles.mode} role="alert">
+            {state.camera.error}
+          </p>
         )}
         {/*<p className={styles.mode}>
           {knowledgeIds.length ? "選択したFAQから回答します（Web検索なし）。" : "Web検索を利用できます。"}
@@ -187,6 +242,16 @@ export default function Home() {
           >
             {state.muted ? "再開" : "ミュート"}
           </button>
+          {state.phase === "connected" && (
+            <button
+              type="button"
+              onClick={() => void session.current?.setCameraEnabled(!cameraStream)}
+              aria-describedby="camera-info"
+              disabled={state.camera.status !== "off" && state.camera.status !== "on"}
+            >
+              {cameraLabels[state.camera.status]}
+            </button>
+          )}
         </div>
         {state.playbackBlocked && (
           <div className={styles.notice} role="alert">

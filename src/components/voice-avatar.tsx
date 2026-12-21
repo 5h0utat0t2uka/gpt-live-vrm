@@ -22,6 +22,7 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { AvatarBlink } from "../lib/avatar-blink.ts";
+import { type AvatarInput, createAvatarMotion } from "../lib/avatar-motion.ts";
 import styles from "./voice-avatar.module.css";
 
 const BREATH_SECONDS = 4.8;
@@ -51,7 +52,7 @@ function disposeModel(root: Object3D) {
   for (const image of images) image.close();
 }
 
-export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
+export default function VoiceAvatar({ getInput }: { getInput: () => AvatarInput | undefined }) {
   const host = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("アバターを読み込んでいます。");
   const [failed, setFailed] = useState(false);
@@ -197,6 +198,7 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
     }
 
     function visibilityChanged() {
+      lastFrame = 0;
       if (document.hidden) cancelInteraction();
     }
 
@@ -298,6 +300,7 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
         const rightArm = vrm.humanoid.getNormalizedBoneNode("rightUpperArm");
         if (leftArm) leftArm.rotation.z = -MathUtils.degToRad(78);
         if (rightArm) rightArm.rotation.z = MathUtils.degToRad(78);
+        const updateMotion = createAvatarMotion(vrm);
         vrm.update(0);
         const chestBone = vrm.humanoid.getNormalizedBoneNode("chest") ?? vrm.humanoid.getNormalizedBoneNode("spine");
         const leftShoulder = vrm.humanoid.getNormalizedBoneNode("leftShoulder");
@@ -364,7 +367,8 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
             return;
           }
           if (lastFrame && time - lastFrame < 1000 / 30) return;
-          const delta = lastFrame ? Math.min((time - lastFrame) / 1000, 0.05) : 0;
+          const elapsed = lastFrame ? (time - lastFrame) / 1000 : 0;
+          const delta = Math.min(elapsed, 0.05);
           lastFrame = time;
           if (returning && controls) {
             returning.elapsed += delta;
@@ -389,8 +393,8 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
           const shoulderLift = MathUtils.degToRad(BREATH_SHOULDER_DEGREES) * breath;
           if (leftShoulder) leftShoulder.rotation.z = leftShoulderRest + shoulderLift;
           if (rightShoulder) rightShoulder.rotation.z = rightShoulderRest - shoulderLift;
-          vrm.humanoid.update();
-          const level = getLevel();
+          const input = getInput();
+          const level = input?.level ?? 0;
           // Shut immediately when playback stops; smooth positive levels to avoid jitter.
           mouth = level <= 0 ? 0 : mouth + (level - mouth) * (1 - Math.exp(-delta * 25));
           const smiling = smileElapsed < SMILE_RISE_SECONDS + SMILE_HOLD_SECONDS;
@@ -405,8 +409,13 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
           vrm.expressionManager?.setValue("aa", mouth * (1 - happiness));
           for (const vowel of ["ih", "ou", "ee", "oh"]) vrm.expressionManager?.setValue(vowel, 0);
           vrm.expressionManager?.setValue("blink", blink.update(delta) * (1 - happiness));
-          vrm.expressionManager?.update();
-          vrm.nodeConstraintManager?.update();
+          updateMotion(
+            elapsed,
+            input,
+            reducedMotion.matches,
+            controls?.getAzimuthalAngle() ?? 0,
+            (controls?.getPolarAngle() ?? Math.PI / 2) - Math.PI / 2,
+          );
           renderer.render(scene, camera);
         });
       } catch {
@@ -418,7 +427,7 @@ export default function VoiceAvatar({ getLevel }: { getLevel: () => number }) {
     }
     void load();
     return release;
-  }, [getLevel, attempt]);
+  }, [getInput, attempt]);
 
   return (
     <section className={styles.avatar} aria-label="会話アバター">
