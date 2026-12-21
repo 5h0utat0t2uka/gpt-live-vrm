@@ -7,36 +7,75 @@
     git-hooks.url = "github:cachix/git-hooks.nix";
   };
 
-  outputs = { nixpkgs, flake-utils, git-hooks, ... }: flake-utils.lib.eachDefaultSystem (system:
-    let
-      pkgs = import nixpkgs { inherit system; };
-      fixedNode = import ./nix/fixed-node.nix { inherit pkgs system; };
-      preCommit = import ./nix/pre-commit.nix { inherit pkgs git-hooks system fixedNode; src = ./.; };
-    in
+  outputs =
     {
-      formatter = pkgs.nixfmt;
-      checks = {
-        pre-commit = preCommit;
-      };
-      devShells.default = pkgs.mkShell {
-        packages = [
-          fixedNode.nodejs
-          fixedNode.pnpm
-          pkgs.age
-          pkgs.betterleaks
-          pkgs.biome
-          pkgs.prek
-          pkgs.semgrep
-          pkgs.sops
-          pkgs.typescript-language-server
-          pkgs.zizmor
-        ];
-        shellHook = ''
-          ${preCommit.shellHook}
-          echo "node: $(node -v)"
-          echo "pnpm: $(pnpm -v)"
-        '';
-      };
-    }
-  );
+      nixpkgs,
+      flake-utils,
+      git-hooks,
+      ...
+    }:
+    flake-utils.lib.eachDefaultSystem (
+      system:
+      let
+        pkgs = import nixpkgs { inherit system; };
+        runtimes = import ./nix/runtimes.nix { inherit pkgs system; };
+        preCommit = import ./nix/pre-commit.nix {
+          inherit
+            pkgs
+            git-hooks
+            system
+            runtimes
+            ;
+          src = ./.;
+        };
+      in
+      {
+        formatter = pkgs.nixfmt;
+        checks.oxc =
+          pkgs.runCommand "oxc-check"
+            {
+              nativeBuildInputs = [
+                pkgs.just
+                pkgs.oxlint
+                pkgs.oxfmt
+              ];
+            }
+            ''
+              cd ${./.}
+              just lint
+              just format-check
+              touch "$out"
+            '';
+        packages = {
+          update-runtimes = runtimes.update-runtimes;
+          prek = preCommit.prek;
+        };
+        devShells.default = pkgs.mkShell {
+          packages = [
+            runtimes.nodejs
+            runtimes.pnpm
+            pkgs.age
+            pkgs.just
+            pkgs.prek
+            pkgs.sops
+            pkgs.typescript-language-server
+          ]
+          ++ preCommit.enabledPackages;
+          shellHook = ''
+            ${preCommit.shellHook}
+            echo "node: $(node -v)"
+            echo "pnpm: $(pnpm -v)"
+          '';
+        };
+        devShells.ci = pkgs.mkShell {
+          packages = [
+            runtimes.nodejs
+            runtimes.pnpm
+            pkgs.just
+            pkgs.oxlint
+            pkgs.oxfmt
+          ];
+        };
+      }
+    );
 }

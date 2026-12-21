@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "sops exec-env .enc.env 'next dev'",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test": "node --test tests/*.test.ts",
     "typecheck": "next typegen && tsc --noEmit",
-    "check:pre-commit": "nix develop -c prek run --all-files",
+    "check:pre-commit": "nix run .#prek",
     "build": "next build",
     "start": "next start"
   },
@@ -19,15 +19,27 @@
     "three": "0.187.0"
   },
   "devDependencies": {
-    "@types/node": "^24.19.5",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.187.0",
     "babel-plugin-react-compiler": "1.0.0",
     "typescript": "^6.0.3"
   },
-  "packageManager": "pnpm@10.34.0",
   "engines": {
-    "node": "24.x"
+    "node": "26.x",
+    "pnpm": "12.x"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.1",
+      "onFail": "warn"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
   }
 }

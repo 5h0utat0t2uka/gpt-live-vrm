@@ -1,162 +1,40 @@
-# Frontend Template with Nix  
-Template for setting up a development environment for front-end projects using direnv, flake.nix, and pnpm.  
-This template includes basic security measures:  
-- [Dependabot](https://docs.github.com/ja/code-security/tutorials/secure-your-dependencies/dependabot-quickstart-guide) for dependency auto updates  
-- [GitHub Copilot](https://github.com/features/copilot) for code review with AI (optional)
-- [OSV-Scanner](https://github.com/google/osv-scanner) for existing vulnerability scanning  
-- [semgrep](https://github.com/semgrep/semgrep) for static application security testing
-- [zizmor](https://github.com/zizmorcore/zizmor) for GitHub Actions static analysis  
-- [Betterleaks](https://github.com/betterleaks/betterleaks) for secret scanning  
-- [SOPS](https://github.com/getsops/sops) for secret encryption  
+# GPT-Live VRM の開発環境
 
-# Requirements  
-- **Nix with flakes enabled**  
-  If you have not installed Nix yet:  
-  Install via [Determinate Nix installer](https://github.com/DeterminateSystems/nix-installer) or [Official Nix installer](https://github.com/NixOS/nix-installer)  
+[template](https://github.com/5h0utat0t2uka/template) と同じ方式で Node.js と pnpm を固定する。バージョンの指定は [package.json](../package.json) に集約し、Nix は [nix/runtimes.lock.json](../nix/runtimes.lock.json) の配布 URL とハッシュを使う。
 
-- **`gh` authentication**  
-  If you have not authenticated `gh` yet:  
-  ``` nix
-  # Check authentication status 
-  nix shell nixpkgs#gh -c gh auth status  
+## 初回セットアップ
 
-  # Run the following command to login
-  nix shell nixpkgs#gh -c gh auth login  
-  ```
+Flakes を有効にした Nix を用意する。direnv と nix-direnv を使う場合は、リポジトリのルートで [.envrc](../.envrc) を確認して `direnv allow` を実行する。`.envrc` の更新後は再承認が必要になる。direnv を使わない場合は `nix develop` でシェルを起動する。
 
-
-## 1. リポジトリを作成
-クローン先のディレクトリに移動
-``` sh
-cd path/to/parent-directory
+```sh
+node --version
+pnpm --version
+pnpm install --frozen-lockfile
 ```
 
-以下のコマンドでリポジトリを作成  
-``` sh
-nix run github:5h0utat0t2uka/template#create-project -- OWNER REPO VISIBILITY COPILOT_REVIEW
-```
+開発サーバーは `pnpm dev` で起動する。暗号化された環境変数を SOPS で復号できることが前提になる。実機での確認方法は [音声接続・VRM の実装と検証](./voice-demo.md) を参照。
 
-引数の内容は下記  
+## コードの確認
 
-| Argument | Required | Default | Description |
-|:---|:---|:---|:---|
-| `OWNER`          | required | -        | GitHub のユーザー名もしくは組織名 |
-| `REPO`           | required | -        | GitHub のリポジトリ名 |
-| `VISIBILITY`     | optional | `public` | GitHub の可視性を `public`, `private`, `internal` のいずれかで指定 |
-| `COPILOT_REVIEW` | optional | `false`  | GitHub Copilot のレビュー可否を `true`もしくは`false` で指定 |
+Oxlint と Oxfmt は [flake.lock](../flake.lock) で固定した nixpkgs から取得する。コミット時には prek が Oxlint の安全な自動修正を適用してから Oxfmt で整形する。修正されたファイルは差分を確認して再度ステージする。
 
-> [!TIP]
-> スクリプトの内容は [`nix/create-project.nix`](../nix/create-project.nix) を参照
+| コマンド | 内容 |
+| --- | --- |
+| `just lint` | Oxlint で検査し、未使用の抑制コメントも検出する |
+| `just format` | Oxfmt で JavaScript、TypeScript、JSX、TSX、CSS、JSON を整形する |
+| `just format-check` | ファイルを変更せずに整形を確認する |
+| `nix flake check` | CI と同じ環境で lint と整形を検査する |
+| `just prek` | セキュリティ検査を含むコミットフックを全ファイルに対して実行する。自動修正あり |
+| `pnpm test` | Node.js のテストを実行する |
+| `pnpm typecheck` | Next.js の型を生成して TypeScript を検査する |
+| `pnpm build` | 本番用ビルドを実行する |
 
-## 2. プロジェクトの設定
-``` sh
-cd REPO
-git switch -c dev
-```
+## Node.js と pnpm の更新
 
-- [`nix/fixed-node.nix`](../nix/fixed-node.nix) の `nodeVersion`, `pnpmVersion` をプロジェクトに合わせて変更  
-- [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) の内容をプロジェクトに合わせて変更  
-- Dependabotの設定  
-  - [`.github/dependabot.yml`](../.github/dependabot.yml.template) の `assignees`を変更  
-  - PRラベルを作成:  
-  ``` sh
-  gh label create "dependencies" --color "#C7C7C7" 
-  gh label create "github-actions" --color "#474747" 
-  gh label create "npm" --color "#CC3534" 
-  gh label create "nix" --color "#4D6FB7" 
-  ```
+1. `package.json` の `devEngines.runtime.version` と `devEngines.packageManager.version` に正確なバージョンを指定する。メジャーの変更時は `engines` も合わせる。
+2. `gh auth status` で GitHub CLI の認証を確認する。direnv はバージョンの不一致を検知するとロックを再生成する。手動で再生成する場合は `just runtime` または `nix run .#update-runtimes` を実行する。
+3. 新しい開発シェルでバージョンを確認し、`pnpm install --lockfile-only` と `pnpm install --frozen-lockfile` を実行する。`package.json`、`nix/runtimes.lock.json`、`pnpm-lock.yaml` の差分をまとめて確認する。
 
-テンプレートのDependabot, CIの設定内容は下記  
+[更新スクリプト](../scripts/update-runtimes.sh) は Node.js の署名付きチェックサムと pnpm の公式リリースの GitHub artifact attestation を検証する。pnpm には [pnpm-workspace.yaml](../pnpm-workspace.yaml) の `minimumReleaseAge` も適用する。
 
-| File | Schedule | Description | Auto merge |
-|:---|:---|:---|:---|
-| [`dependabot.yml`](../.github/dependabot.yml.templrte) | 毎週日曜日の AM 04:00 | GitHub Actions, npm, flake.lock のバージョンを更新してPR作成 | 未設定 |
-| [`ci.yml`](../.github/workflows/ci.yml)                | `main` ブランチへのPR | - 追加・更新された依存関係に対してOSSVデータベースから脆弱性を確認<br>- GitHub ActionsのLintや、シークレットの漏洩を確認<br>- `pnpm install --frozen-lockfile`を行い`lint`, `build`まで実行 | 未設定 |
-
-## 3. `.envrc`を作成
-``` sh
-echo 'watch_dir nix
-watch_file pnpm-lock.yaml
-watch_file pnpm-workspace.yaml
-use flake' >> .envrc
-```
-
-## 4. `.envrc`の許可
-``` sh
-direnv allow
-
-# node と pnpm のバージョン確認
-node -v
-pnpm -v
-```
-
-## 5. スキャフォールド  
-フレームワークによってプロジェクトルートの既存ファイルがスキャフォールドを止めるため、下記のコマンドで一時的に既存ファイルを親ディレクトリに退避させる薄いラッパースクリプトを実行   
-
-> [!TIP]
-> スクリプトの内容は [`nix/scaffold-app.nix`](../nix/scaffold-app.nix) を参照
-
-``` sh
-# Vite (Select "Ignore files and continue" when prompted)
-nix run .#scaffold-app -- vite
-
-# Next.js
-nix run .#scaffold-app -- next
-
-# Astro
-nix run .#scaffold-app -- astro
-```
-
-## 6. `pnpm`バージョンの明示
-`package.json` の `packageManager` に追記
-``` json
-{
-  "packageManager": "pnpm@10.33.2",
-}
-```
-
-`pnpm`のバージョンが`11.0.0`以降の場合
-``` json
-{
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": ">=11.0.0"
-      "onFail": "error"
-    }
-  }
-}
-```
-
-## 7. `.gitignore`に追記
-フレームワークにより生成される内容は異なるため、プロジェクトに合わせて調整  
-``` sh
-echo '.direnv
-.pre-commit-config.yaml
-.env' >> .gitignore
-```
-
-## 8. リモートに反映  
-- `dev`にコミットしてプッシュ  
-``` sh
-git add .
-git commit -m "setup project"
-git push -u origin dev
-```
-
-- PR作成後`main`にマージ  
-``` sh
-gh pr create --base main --head dev --fill
-gh pr checks --watch
-gh pr merge --squash --delete-branch
-```
-
-- ローカルをリモートの`main`に揃える  
-``` sh
-git switch main
-git pull --ff-only --prune origin main
-```
-``` sh
-git fetch --prune origin
-git switch -c <branch-name> origin/main
-```
+通常の CI は `package.json` から読み取ったバージョンと実行中のバージョンの一致を確認する。ランタイム関連の変更時には [Nix runtime](../.github/workflows/nix-runtime.yml) でもロックを再生成し、差分の有無とビルドを確認する。
