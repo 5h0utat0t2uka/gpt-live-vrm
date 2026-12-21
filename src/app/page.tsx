@@ -59,7 +59,7 @@ export default function Home() {
   const controls = useRef<HTMLElement>(null);
   const session = useRef<VoiceSession | null>(null);
   const cameraStream = state.camera.status === "on" ? state.camera.stream : null;
-  const getOutputLevel = useCallback(() => session.current?.getOutputLevel() ?? 0, []);
+  const getAvatarInput = useCallback(() => session.current?.getAvatarInput(), []);
   const active = ["connecting", "connected", "closing"].includes(state.phase);
   const phaseLabel = state.standby ? "発話待ち" : phaseLabels[state.phase];
   const callLabel = state.idleWarning ? "終了間近" : phaseLabel;
@@ -98,7 +98,7 @@ export default function Home() {
 
   return (
     <main className={styles.main}>
-      <VoiceAvatar getLevel={getOutputLevel} />
+      <VoiceAvatar getInput={getAvatarInput} />
       {cameraStream && (
         <div className={styles.preview}>
           <video ref={preview} autoPlay muted playsInline disablePictureInPicture aria-label="共有中のカメラ映像" />

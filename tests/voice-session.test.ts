@@ -204,6 +204,25 @@ test("full-duplex input stays enabled during assistant speech; close waits for f
   assert.equal(state.phase, "ended");
 });
 
+test("avatar cues follow assistant captions and pending work only during a live call", async () => {
+  await session.start();
+  const { channel } = Peer.current;
+  assert.equal(session.getAvatarInput(), undefined);
+  channel.emit({ type: "session.started" });
+  channel.emit({ type: "session.input_transcript.delta", delta: "はい", start_ms: 0, end_ms: 50 });
+  assert.equal(session.getAvatarInput()?.caption, undefined);
+  channel.emit({ type: "session.output_transcript.delta", delta: "う", start_ms: 100, end_ms: 160 });
+  channel.emit({ type: "session.output_transcript.delta", delta: "ん", start_ms: 160, end_ms: 250 });
+  assert.equal(session.getAvatarInput()?.caption?.text, "うん");
+  assert.equal(session.getAvatarInput()?.thinking, false);
+  backend({ type: "response.created", response: { id: "lookup" } });
+  assert.equal(session.getAvatarInput()?.thinking, true);
+  backend({ type: "response.failed", response: { id: "lookup" } });
+  assert.equal(session.getAvatarInput()?.thinking, false);
+  session.stop();
+  assert.equal(session.getAvatarInput(), undefined);
+});
+
 test("camera sharing is opt-in and reuses the session, offer and audio track across toggles", async (t) => {
   const post = t.mock.method(globalThis, "fetch");
   await session.start();
@@ -709,10 +728,12 @@ test("idle time restarts after pending FAQ results are sent, even after response
   functionCall();
   backend({ type: "response.completed", response: { id: "response_1" } });
   t.mock.timers.tick(60_000);
+  assert.equal(session.getAvatarInput()?.thinking, true);
   assert.equal(state.idleWarning, false);
   assert.equal(state.phase, "connected");
   lookup.resolve(Response.json(faqResult));
   await tick();
+  assert.equal(session.getAvatarInput()?.thinking, false);
   assert.deepEqual(
     channel.sent.map((event) => event.type),
     ["response.item.create", "response.create"],

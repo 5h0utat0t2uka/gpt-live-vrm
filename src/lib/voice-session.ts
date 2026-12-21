@@ -169,10 +169,14 @@ export class VoiceSession {
     if (this.state.idleWarning) this.update({ idleWarning: false });
   }
 
+  private get awaitingResponse() {
+    return this.responses.size > 0 || this.toolBatches.size > 0;
+  }
+
   private checkSilence() {
     if (this.disposed || this.closing) return;
     // Audio can outlast its transcript. Sample playback independently of VRM rendering.
-    if (this.responses.size || this.toolBatches.size || this.getOutputLevel() > 0) this.recordActivity();
+    if (this.awaitingResponse || this.getOutputLevel() > 0) this.recordActivity();
     const elapsed = Date.now() - this.lastActivity;
     if (elapsed >= SILENCE_LIMIT_MS) {
       this.endedForSilence = true;
@@ -680,6 +684,15 @@ export class VoiceSession {
   getOutputLevel() {
     if (this.disposed || this.closing || this.audio.paused || this.audio.muted || this.state.playbackBlocked) return 0;
     return this.audioLevel.read() * this.audio.volume;
+  }
+
+  getAvatarInput() {
+    if (!this.ready || this.closing || this.disposed) return;
+    return {
+      level: this.getOutputLevel(),
+      thinking: this.awaitingResponse,
+      caption: this.state.assistant.at(-1),
+    };
   }
 
   private requestClose() {
