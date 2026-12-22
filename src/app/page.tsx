@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type KnowledgeId, knowledgeAttribution, knowledgeCatalog } from "../lib/knowledge-catalog.ts";
-import { initialVoiceState, mergeCaptions, VoiceSession } from "../lib/voice-session.ts";
+import { mergeCaptions } from "../lib/live-transcript.ts";
+import { initialVoiceState, VoiceSession } from "../lib/voice-session.ts";
 import styles from "./page.module.css";
 
 const VoiceAvatar = dynamic(() => import("../components/voice-avatar"), {

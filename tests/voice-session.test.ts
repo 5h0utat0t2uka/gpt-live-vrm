@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import type { KnowledgeId } from "../src/lib/knowledge-catalog.ts";
-import {
-  appendCaption,
-  mergeCaptions,
-  sourceFromAnnotation,
-  VoiceSession,
-  type VoiceState,
-} from "../src/lib/voice-session.ts";
+import { sourceFromAnnotation } from "../src/lib/live-tools.ts";
+import { appendCaption, mergeCaptions } from "../src/lib/live-transcript.ts";
+import { VoiceSession, type VoiceState } from "../src/lib/voice-session.ts";
 
 class Track extends EventTarget {
   enabled = true;
@@ -474,6 +470,64 @@ test("ending before microphone permission resolves releases late tracks without 
   await starting;
   assert.equal(microphone.track.stopped, true);
   assert.equal(state.phase, "ended");
+});
+
+test("stopping during ICE gathering never creates a billable session", async (t) => {
+  t.mock.method(Peer.prototype, "setLocalDescription", async function (this: Peer) {
+    this.iceGatheringState = "gathering";
+  });
+  const create = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("must not create a session");
+  });
+  const starting = session.start();
+  await tick();
+  const peer = Peer.current;
+  assert.equal(peer.iceGatheringState, "gathering");
+  session.stop();
+  await starting;
+  assert.equal(state.phase, "ended");
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(peer.closed, true);
+  assert.equal(microphone.track.stopped, true);
+});
+
+test("invalid SDK data channel messages release media and never confirm usage", async () => {
+  await session.start();
+  const { channel } = Peer.current;
+  channel.emit({ type: "session.started" });
+  await session.setCameraEnabled(true);
+  channel.dispatchEvent(new MessageEvent("message", { data: "invalid private data" }));
+  assert.equal(state.phase, "error");
+  assert.equal(state.finalized, false);
+  assert.doesNotMatch(state.message, /private data/);
+  assert.equal(microphone.track.stopped, true);
+  assert.equal(cameras[0].track.stopped, true);
+  assert.equal(channel.readyState, "closed");
+  channel.emit({ type: "session.closed", usage: { seconds: 123 } });
+  assert.equal(state.finalized, false);
+  assert.equal(state.seconds, 0);
+});
+
+test("transient disconnect recovers but a persistent disconnect cleans up once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await session.start();
+  const peer = Peer.current;
+  peer.channel.emit({ type: "session.started" });
+  const change = (value: string) => {
+    peer.connectionState = value;
+    peer.dispatchEvent(new Event("connectionstatechange"));
+  };
+  change("disconnected");
+  t.mock.timers.tick(7999);
+  change("connected");
+  t.mock.timers.tick(1);
+  assert.equal(state.phase, "connected");
+  change("disconnected");
+  t.mock.timers.tick(8000);
+  assert.equal(state.phase, "error");
+  assert.equal(state.finalized, false);
+  assert.equal(peer.closed, true);
+  assert.equal(microphone.track.stopped, true);
 });
 
 test("cancel during SDP request completes handshake only to gracefully close", async () => {
