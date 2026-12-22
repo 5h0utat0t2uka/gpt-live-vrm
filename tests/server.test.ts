@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { NextRequest } from "next/server.js";
 import { requireBasicAuth } from "../src/lib/auth.ts";
-import { createSession, liveSessionConfig, lookupKnowledge } from "../src/lib/live-server.ts";
+import { lookupKnowledge } from "../src/lib/knowledge-server.ts";
+import { liveSessionConfig } from "../src/lib/live-config.ts";
+import { createSession } from "../src/lib/live-server.ts";
 
 let original: NodeJS.ProcessEnv;
 const auth = () => `Basic ${Buffer.from("demo:demo-password").toString("base64")}`;
@@ -126,13 +128,17 @@ test("Web search and FAQ sessions share the model, speech wake policy and restri
 test("browser cannot override model, prompt or tools; API returns only connection data", async (t) => {
   const call = t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
     assert.equal(_url, "https://api.openai.com/v1/live/sessions");
+    assert.equal(init?.method, "POST");
+    assert.equal(init?.cache, "no-store");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-key");
     const body = JSON.parse(String(init?.body));
+    assert.deepEqual(body.transport, { type: "webrtc", sdp: "v=0\r\n" });
     assert.deepEqual(body.session, liveSessionConfig);
     assert.equal(body.session.store, false);
     return Response.json(
       {
         session: { id: "live_test", secret: "hidden" },
-        transport: { type: "webrtc", sdp: "answer" },
+        transport: { type: "webrtc", sdp: "answer", secret: "hidden" },
       },
       { status: 201 },
     );
@@ -152,15 +158,45 @@ test("browser cannot override model, prompt or tools; API returns only connectio
   assert.equal(call.mock.callCount(), 1);
 });
 
-test("billable POST is not retried and upstream secrets never appear in errors", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const call = t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ error: { message: "secret details" } }, { status: 429 }),
+test("missing credentials fail before contacting OpenAI", async (t) => {
+  delete process.env.OPENAI_API_KEY;
+  const call = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("must not call");
+  });
+  assert.equal((await createSession(request())).status, 503);
+  assert.equal(call.mock.callCount(), 0);
+});
+
+test("billable POST is never retried and logs only upstream status and request ID", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const call = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("network failure with secret details");
+  });
+  for (const status of [429, 500, 403]) {
+    call.mock.mockImplementationOnce(async () =>
+      Response.json({ error: { message: "secret details" } }, { status, headers: { "x-request-id": "req_test" } }),
+    );
+    const response = await createSession(request());
+    assert.equal(response.status, status === 429 ? 429 : 502);
+    const body = await response.json();
+    assert.equal(body.upstreamStatus, status);
+    assert.doesNotMatch(JSON.stringify(body), /secret details|test-key/);
+    assert.deepEqual(log.mock.calls.at(-1)?.arguments, ["Live session creation rejected", status, "req_test"]);
+  }
+  const networkFailure = await createSession(request());
+  assert.equal(networkFailure.status, 502);
+  assert.doesNotMatch(await networkFailure.text(), /secret details|test-key/);
+  assert.equal(call.mock.callCount(), 4);
+  assert.equal(log.mock.callCount(), 3);
+});
+
+test("malformed successful upstream responses do not reach the browser", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ session: { id: "live_test" }, transport: { type: "webrtc", sdp: 42, secret: "hidden" } }),
   );
   const response = await createSession(request());
-  assert.equal(response.status, 429);
-  assert.doesNotMatch(await response.text(), /secret details/);
-  assert.equal(call.mock.callCount(), 1);
+  assert.equal(response.status, 502);
+  assert.doesNotMatch(await response.text(), /hidden|live_test/);
 });
 
 test("FAQ selection replaces web search without putting answer data into the session", async (t) => {

@@ -1,6 +1,6 @@
 import type { VRM } from "@pixiv/three-vrm";
 import { MathUtils } from "three";
-import type { Caption } from "./voice-session.ts";
+import type { Caption } from "./live-transcript.ts";
 
 export type AvatarInput = { level: number; thinking: boolean; caption?: Caption };
 

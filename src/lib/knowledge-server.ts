@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { authorizeSessionRequest, privateJson, readSmallJson } from "./api-request.ts";
 import { type KnowledgeId, knowledgeAttribution, knowledgeCatalog } from "./knowledge-catalog.ts";
 
 type FaqGroup = {
@@ -37,4 +38,19 @@ export function readSelectedFaq(ids: KnowledgeId[]) {
       })),
     ),
   };
+}
+
+export async function lookupKnowledge(request: Request): Promise<Response> {
+  const denied = authorizeSessionRequest(request);
+  if (denied) return denied;
+  try {
+    const body = await readSmallJson(request);
+    if (!body || typeof body !== "object" || !("knowledgeIds" in body))
+      return privateJson({ error: "知識の選択が必要です。" }, 400);
+    const ids = parseKnowledgeIds(body.knowledgeIds);
+    if (!ids.length) return privateJson({ error: "知識が選択されていません。" }, 400);
+    return privateJson(readSelectedFaq(ids));
+  } catch {
+    return privateJson({ error: "知識の選択またはリクエストが不正です。" }, 400);
+  }
 }

@@ -3,14 +3,31 @@
 ## 構成
 
 - Next.js / React のバージョンと Node.js / pnpm の要件は [package.json](../package.json) を参照。
-- 音声モデル [`gpt-live-1.2`](https://developers.openai.com/api/docs/models/gpt-live-1.2)、声 `marin`。音声側・バックエンド側とも最初の明確な発言から言語を判断し、相づちを含めユーザーの質問と同じ言語で回答するよう指示する。日本語の初期指定は設けない。回答言語の明示指定を優先し、曖昧な相づち・固有名詞だけでは切り替えない。実際の言語選択はモデルの動作に依存するため、各言語の実音声で確認する。
+- 音声モデル [`gpt-live-1.2`](https://developers.openai.com/api/docs/models/gpt-live-1.2)、声 `harema`。音声側・バックエンド側とも最初の明確な発言から言語を判断し、相づちを含めユーザーの質問と同じ言語で回答するよう指示する。日本語の初期指定は設けない。回答言語の明示指定を優先し、曖昧な相づち・固有名詞だけでは切り替えない。実際の言語選択はモデルの動作に依存するため、各言語の実音声で確認する。
 - 委譲先は `gpt-6-luna`。知識が未選択なら `web_search`（`reasoning.effort` は `medium`）、選択ありなら読み取り専用の `read_selected_faq`（`low`）を利用する。どちらも `tool_choice` は `auto`。[FAQ デモの構成・出典・確認手順](./knowledge-demo.md)。
 - `POST /api/session` がサーバーの API キーで `POST /v1/live/sessions` を呼び、SDP answer を返す。セッション作成時のモデル、プロンプト、ツールはサーバーが指定する。
 - ブラウザは WebRTC で OpenAI と音声を送受信する。カメラは通話ごとにオフで開始し、ユーザーがオンにした間だけ映像を送信する。DataChannel は字幕、検索結果、状態通知、FAQ の関数呼び出しに利用する。
-- OpenAI SDK は使用せず、ブラウザ API とサーバーの fetch を使用。
+- [OpenAI 公式 TypeScript SDK](https://github.com/openai/openai-node) の `client.live.create()` でセッションを作成し、ブラウザでは [`LiveDataChannel`](https://github.com/openai/openai-node/blob/main/docs/webrtc.md#use-an-existing-data-channel) でイベントを送受信する。API キーはサーバー内でのみ使用する。
 - 字幕は発話開始時刻順の1列で表示し、ユーザーを右の吹き出し、アシスタントを左に配置。同じ話者の連続した断片はまとめ、相づちと同時発話では双方の字幕を独立して更新する。区切りは表示用の推定で、厳密なターン境界ではない。
 - アバターはビューポート全体に表示。通話操作・字幕・検索の出典は画面下部のボタンから開く `popover="auto"` のパネルに配置し、初期状態では閉じる。ボタン、Esc、外側クリックで閉じられ、閉じても通話と口の開閉を継続する。通話状態は操作ボタンにも表示する。
 - VRM は Three.js と `@pixiv/three-vrm` を使い、クライアント側で遅延ロードする。
+
+## 実装の分担
+
+| ファイル | 役割 |
+| --- | --- |
+| [api-request.ts](../src/lib/api-request.ts) | 両 API に共通する Basic 認証、Origin・本文の検証、キャッシュの禁止 |
+| [live-config.ts](../src/lib/live-config.ts) | 音声・委譲先モデル、指示、ツール、許可する DataChannel イベント |
+| [live-server.ts](../src/lib/live-server.ts) | セッションの作成。SDK の自動再試行を無効化し、30秒でタイムアウトする。ブラウザにはセッション ID と WebRTC の接続情報だけを返す |
+| [knowledge-server.ts](../src/lib/knowledge-server.ts) | 選択された FAQ をローカルで読み出す |
+| [voice-session.ts](../src/lib/voice-session.ts) | 通話の開始・終了、マイク・再生音声、画面と VRM に渡す状態 |
+| [live-transport.ts](../src/lib/live-transport.ts) | WebRTC の接続準備、ICE 候補の収集、SDP 交換、SDK による送受信、重複イベントの除外と接続の解放 |
+| [live-transcript.ts](../src/lib/live-transcript.ts) | 相づちを保持し、話者ごとに字幕の断片を結合して表示順を決定 |
+| [live-tools.ts](../src/lib/live-tools.ts) | 委譲先の応答、Web 検索と出典、FAQ 呼び出しと回答の再開 |
+| [live-camera.ts](../src/lib/live-camera.ts) | カメラの利用可否、映像の送信切り替えと解放 |
+| [live-idle.ts](../src/lib/live-idle.ts) | 無言の警告・終了と、通話開始から10分の上限 |
+
+初回の offer で映像を交渉し、ICE 候補の収集完了を待つため、アプリが `RTCPeerConnection` を管理する。SDK には既存の DataChannel を渡す。終了時は `session.closed` の確認またはタイムアウト後に SDK の購読を解除し、アプリが DataChannel と接続を閉じる。
 
 ## カメラの共有
 
