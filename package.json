@@ -25,7 +25,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "0.187.0",
     "babel-plugin-react-compiler": "1.0.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": "26.x",
